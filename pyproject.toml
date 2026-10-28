@@ -1,0 +1,10 @@
+[project]
+name = "badapple-scope"
+version = "0.1.0"
+description = "Play Bad Apple!! on an oscilloscope in XY mode, driven by a Tektronix AFG31252"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "opencv-python",
+    "pyvisa",
+]

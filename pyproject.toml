@@ -6,5 +6,6 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy",
     "opencv-python",
+    "pygame>=2.6.1",
     "pyvisa",
 ]

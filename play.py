@@ -23,9 +23,8 @@ import pyvisa
 AFG = "USB0::0x0699::0x035E::B011106::INSTR"
 SCOPE = "TCPIP0::169.254.188.101::inst0::INSTR"
 DIR = "M:/ba"
-VIDEO_FPS = 30
-# Played at 20 fps so a frame lasts 50 ms, exactly one scope capture at
-# 5 ms/div; at 30 fps the capture spans two frames and shows both outlines.
+# Played at 20 fps (extract.py keeps only those frames) so a frame lasts 50 ms,
+# exactly one scope capture at 5 ms/div; at 30 fps a capture spans two frames.
 FPS = 20
 # Each switch freezes each channel for ~0.1 s while its file loads, so chunks are
 # as long as the 131072-point edit memory allows: 64 frames * 1 trace * 2048 points.
@@ -137,7 +136,6 @@ def main():
     args = ap.parse_args()
 
     frames = np.load(args.frames, mmap_mode="r")
-    frames = frames[np.arange(0, len(frames), VIDEO_FPS / FPS).astype(int)]
     afg, scope = connect()
     if args.command == "prepare":
         prepare(afg, frames, args.start)

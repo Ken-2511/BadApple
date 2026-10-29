@@ -2,14 +2,17 @@
 
 Each frame is thresholded, its shape outlines are traced, the outlines are
 chained in nearest-neighbour order, and the result is resampled to a fixed
-number of points. Output: frames.npy with shape (frames, points, 2), int16,
-x and y scaled to the full 14-bit AFG range around zero (+-8191).
+number of points. Only the frames played at play.FPS are kept. Output:
+frames.npy with shape (frames, points, 2), int16, x and y scaled to the full
+14-bit AFG range around zero (+-8191).
 """
 
 import argparse
 
 import cv2
 import numpy as np
+
+from play import FPS
 
 CROP_X = (240, 1680)  # the 4:3 picture inside the 1920x1080 pillarboxed video
 WORK_W, WORK_H = 480, 360  # processing resolution
@@ -42,36 +45,44 @@ def frame_contours(gray):
     return out
 
 
-def chain(pieces):
+def take_nearest(remaining, point):
+    """Remove the piece with an entry point nearest `point` and return it oriented
+    to start there: closed loops may start at any of their points (and come back
+    with their first point repeated), open pieces at either end."""
+    best_i, best_j, best_d = 0, 0, np.inf
+    for i, (c, closed) in enumerate(remaining):
+        if closed:
+            d = np.sum((c - point) ** 2, axis=1)
+            j = int(np.argmin(d))
+        else:
+            d = np.sum((c[[0, -1]] - point) ** 2, axis=1)
+            j = int(np.argmin(d)) * -1  # 0 = keep direction, -1 = reverse
+        if d.min() < best_d:
+            best_i, best_j, best_d = i, j, d.min()
+    c, closed = remaining.pop(best_i)
+    if closed:
+        c = np.roll(c, -best_j, axis=0)
+        return np.vstack([c, c[:1]])
+    return c[::-1] if best_j == -1 else c
+
+
+def chain(pieces, start=None):
     """Order outline pieces, and pick where each starts, to keep jumps short.
 
-    Closed loops may start at any of their points; open pieces at either end.
-    Returns open paths (closed loops come back with their first point repeated).
+    The path begins at the entry point nearest `start` (the previous frame's
+    end, so the jump between frames is short), or at the longest outline when
+    there is no previous frame. Returns a list of open paths.
     """
     if not pieces:
         return []
     remaining = list(pieces)
-    first, closed = remaining.pop(int(np.argmax([len(c) for c, _ in remaining])))
-    path = [np.vstack([first, first[:1]]) if closed else first]
+    if start is None:
+        c, closed = remaining.pop(int(np.argmax([len(c) for c, _ in remaining])))
+        path = [np.vstack([c, c[:1]]) if closed else c]
+    else:
+        path = [take_nearest(remaining, start)]
     while remaining:
-        end = path[-1][-1]
-        best_i, best_j, best_d = 0, 0, np.inf
-        for i, (c, closed) in enumerate(remaining):
-            if closed:
-                d = np.sum((c - end) ** 2, axis=1)
-                j = int(np.argmin(d))
-            else:
-                d = np.sum((c[[0, -1]] - end) ** 2, axis=1)
-                j = int(np.argmin(d)) * -1  # 0 = keep direction, -1 = reverse
-            if d.min() < best_d:
-                best_i, best_j, best_d = i, j, d.min()
-        c, closed = remaining.pop(best_i)
-        if closed:
-            c = np.roll(c, -best_j, axis=0)
-            c = np.vstack([c, c[:1]])
-        elif best_j == -1:
-            c = c[::-1]
-        path.append(c)
+        path.append(take_nearest(remaining, path[-1][-1]))
     return path
 
 
@@ -103,18 +114,27 @@ def main():
 
     cap = cv2.VideoCapture(args.video)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    # Keep only the frames that are played, so each frame can start where the
+    # previously played one ended.
+    played = set(np.arange(0, total, cap.get(cv2.CAP_PROP_FPS) / FPS).astype(int).tolist())
     scale = 2 / WORK_W  # x spans [-1, 1]; y keeps the aspect ratio
     frames = []
-    while True:
+    end = None
+    for index in range(total):
         ok, img = cap.read()
         if not ok:
             break
-        xy = resample(chain(frame_contours(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))), args.points)
+        if index not in played:
+            continue
+        path = chain(frame_contours(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)), end)
+        if path:
+            end = path[-1][-1]
+        xy = resample(path, args.points)
         x = xy[:, 0] * scale - 1
         y = (WORK_H / 2 - xy[:, 1]) * scale  # image y points down
         frames.append(np.stack([x, y], axis=1))
         if len(frames) % 500 == 0:
-            print(f"{len(frames)}/{total}")
+            print(f"{index}/{total}")
     data = np.clip(np.array(frames) * 8191, -8191, 8191).astype(np.int16)
     np.save(args.out, data)
     print(f"saved {data.shape} to {args.out}")

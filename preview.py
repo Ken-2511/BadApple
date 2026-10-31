@@ -4,15 +4,18 @@ Each frame is drawn the way the scope shows one 50 ms capture: the beam path
 as connected segments, with long segments (the jumps between outlines) dimmer
 because the scope only lands a few samples on them.
 
-  uv run python preview.py [--start SECONDS] [--jumps]
+  uv run python preview.py [--wav FILE [--fps N] [--window MS --trigger left|center]]
+                           [--start SECONDS] [--jumps]
   Space pauses, Left/Right seek 5 s, J toggles jump highlighting, Esc quits.
 """
 
 import argparse
 import os
+import wave
 
 import numpy as np
 
+import audio
 import play
 
 DIV = 90  # pixels per division
@@ -46,20 +49,49 @@ def draw(pygame, screen, frame, jumps):
             pygame.draw.aaline(screen, (TRACE * k).astype(int), a, b)
 
 
+def load_wav(path, fps, window_ms, trigger):
+    """Split a WAV from audio.py into frames, scaled like frames.npy.
+
+    With window_ms, mimic the triggered scope: find each marker (Y rising past
+    80 % of full scale) and keep only the capture window around it.
+    """
+    with wave.open(path) as w:
+        rate = w.getframerate()
+        data = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2)
+    data = (data.astype(np.float32) / (32767 * audio.LEVEL) * 8191).astype(np.int16)
+    if not window_ms:
+        n = round(rate / fps)  # samples per frame
+        return data[:len(data) // n * n].reshape(-1, n, 2)
+    y, level, w = data[:, 1], 0.8 * 8191, round(rate * window_ms / 1000)
+    edges = np.nonzero((y[1:] > level) & (y[:-1] <= level))[0] + 1
+    first = 0 if trigger == "left" else w // 2  # samples captured before the trigger
+    return [data[max(k - first, 0):k - first + w] for k in edges]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
+    ap.add_argument("--wav", help="preview this WAV from audio.py instead of --frames")
     ap.add_argument("--start", type=float, default=0, help="seconds into the video")
     ap.add_argument("--save", help="render the frame at --start to this PNG and exit")
     ap.add_argument("--jumps", action="store_true", help="highlight jumps between outlines")
+    ap.add_argument("--fps", type=float, default=play.FPS, help="frame rate of the source")
+    ap.add_argument("--window", type=float, help="with --wav: show only this many ms around each marker")
+    ap.add_argument("--trigger", choices=["left", "center"], default="center",
+                    help="with --window: where the trigger point is in the window")
     args = ap.parse_args()
 
     if args.save:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
     import pygame  # after SDL_VIDEODRIVER is set
 
-    frames = np.load(args.frames, mmap_mode="r")
-    i = min(int(args.start * play.FPS), len(frames) - 1)
+    if args.wav:
+        frames = load_wav(args.wav, args.fps, args.window, args.trigger)
+    else:
+        frames = np.load(args.frames, mmap_mode="r")
+    fps = args.fps
+    source = os.path.basename(args.wav or args.frames)
+    i = min(int(args.start * fps), len(frames) - 1)
 
     pygame.init()
     screen = pygame.display.set_mode((SIZE, SIZE))
@@ -81,15 +113,15 @@ def main():
                 elif event.key == pygame.K_j:
                     jumps = not jumps
                 elif event.key == pygame.K_LEFT:
-                    i = max(i - 5 * play.FPS, 0)
+                    i = max(i - int(5 * fps), 0)
                 elif event.key == pygame.K_RIGHT:
-                    i = min(i + 5 * play.FPS, len(frames) - 1)
+                    i = min(i + int(5 * fps), len(frames) - 1)
         draw(pygame, screen, frames[i], jumps)
-        pygame.display.set_caption(f"Bad Apple!! scope preview  {i / play.FPS:6.1f} s" + ("  (paused)" if paused else ""))
+        pygame.display.set_caption(f"{source}  {i / fps:6.1f} s" + ("  (paused)" if paused else ""))
         pygame.display.flip()
         if not paused:
             i += 1
-        clock.tick(play.FPS)
+        clock.tick(fps)
 
 
 if __name__ == "__main__":

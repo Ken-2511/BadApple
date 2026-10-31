@@ -4,8 +4,10 @@ version = "0.1.0"
 description = "Play Bad Apple!! on an oscilloscope in XY mode, driven by a Tektronix AFG31252"
 requires-python = ">=3.12"
 dependencies = [
+    "av>=19.0.2",
     "numpy",
     "opencv-python",
     "pygame>=2.6.1",
     "pyvisa",
+    "sounddevice>=0.5.6",
 ]

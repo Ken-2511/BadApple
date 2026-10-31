@@ -2,7 +2,7 @@
 
 Each frame is thresholded, its shape outlines are traced, the outlines are
 chained in nearest-neighbour order, and the result is resampled to a fixed
-number of points. Only the frames played at play.FPS are kept. Output:
+number of points. Only the frames played at --fps (default play.FPS) are kept. Output:
 frames.npy with shape (frames, points, 2), int16, x and y scaled to the full
 14-bit AFG range around zero (+-8191).
 """
@@ -110,13 +110,17 @@ def main():
     ap.add_argument("video", nargs="?", default="badapple.mp4")
     ap.add_argument("-o", "--out", default="frames.npy")
     ap.add_argument("-n", "--points", type=int, default=2048)
+    ap.add_argument("--fps", type=float, default=FPS, help="frames per second to keep (default: play.FPS)")
+    ap.add_argument("--start-at-top", action="store_true",
+                    help="start each frame at its highest point (short hop for audio.py --marker) "
+                         "instead of where the previous frame ended")
     args = ap.parse_args()
 
     cap = cv2.VideoCapture(args.video)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     # Keep only the frames that are played, so each frame can start where the
     # previously played one ended.
-    played = set(np.arange(0, total, cap.get(cv2.CAP_PROP_FPS) / FPS).astype(int).tolist())
+    played = set(np.arange(0, total, cap.get(cv2.CAP_PROP_FPS) / args.fps).astype(int).tolist())
     scale = 2 / WORK_W  # x spans [-1, 1]; y keeps the aspect ratio
     frames = []
     end = None
@@ -126,7 +130,14 @@ def main():
             break
         if index not in played:
             continue
-        path = chain(frame_contours(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)), end)
+        pieces = frame_contours(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+        if args.start_at_top and pieces:
+            # Trace open pieces out and back so, like closed loops, they can
+            # start at any point, including the frame's highest one.
+            pieces = [(c if closed else np.concatenate([c, c[-2:0:-1]]), True) for c, closed in pieces]
+            points = np.concatenate([c for c, _ in pieces])
+            end = points[np.argmin(points[:, 1])]  # image y points down
+        path = chain(pieces, end)
         if path:
             end = path[-1][-1]
         xy = resample(path, args.points)

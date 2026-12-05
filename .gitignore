@@ -6,3 +6,4 @@ __pycache__/
 
 *.gif
 *.wav
+!badapple_xy_30_*.wav
